@@ -120,6 +120,69 @@ class StoreEndpointTest extends ApiTestCase
             'DELETE',
             '/stores/bulk-delete',
         ];
+
+        yield 'list endpoint' => [
+            'GET',
+            '/stores',
+        ];
+    }
+
+    /**
+     * Runs before the destructive tests below so the three stores created in
+     * setUpBeforeClass are still present in the listing.
+     */
+    public function testListStores(): void
+    {
+        // Plain listing returns a paginated, structured collection.
+        $stores = $this->listItems('/stores', ['store_read']);
+        $this->assertGreaterThanOrEqual(3, $stores['totalItems']);
+        $this->assertNotEmpty($stores['items']);
+
+        // Filtering by city isolates store 2 created in setUpBeforeClass.
+        $filtered = $this->listItems('/stores', ['store_read'], ['city' => 'Rinxent']);
+        $this->assertEquals(1, $filtered['totalItems']);
+        $this->assertEquals(['city' => 'Rinxent'], $filtered['filters']);
+
+        $store = $filtered['items'][0];
+        $this->assertEquals((int) self::$store2->id, $store['storeId']);
+        $this->assertEquals('Store 2', $store['name']);
+        $this->assertEquals('Store Address 3', $store['address']);
+        $this->assertEquals('Rinxent', $store['city']);
+        $this->assertEquals('62720', $store['postcode']);
+        $this->assertEquals('0321000000', $store['phone']);
+        $this->assertTrue($store['enabled']);
+        // state and country come from LEFT JOINs; the French stores created here
+        // have no state, so it is returned as null (skip_null_values is disabled).
+        $this->assertArrayHasKey('state', $store);
+        $this->assertNull($store['state']);
+        $this->assertArrayHasKey('country', $store);
+        $this->assertNotEmpty($store['country']);
+        $this->assertArrayHasKey('fax', $store);
+
+        // Filtering by the boolean status returns only matching stores.
+        $enabled = $this->listItems('/stores', ['store_read'], ['city' => 'Rinxent', 'enabled' => true]);
+        $this->assertNotEmpty($enabled['items']);
+        foreach ($enabled['items'] as $enabledStore) {
+            $this->assertTrue($enabledStore['enabled']);
+        }
+
+        // Sorting parameters are honoured and echoed back in the response.
+        $sorted = $this->listItems('/stores?orderBy=storeId&sortOrder=desc', ['store_read']);
+        $this->assertEquals('storeId', $sorted['orderBy']);
+        $this->assertEquals('desc', $sorted['sortOrder']);
+
+        // Pagination: a single-item first page, then the second page returns a different store.
+        $firstPage = $this->listItems('/stores?limit=1&offset=0&orderBy=storeId&sortOrder=asc', ['store_read']);
+        $this->assertCount(1, $firstPage['items']);
+        $this->assertEquals(1, $firstPage['limit']);
+        $this->assertEquals($stores['totalItems'], $firstPage['totalItems']);
+
+        $secondPage = $this->listItems('/stores?limit=1&offset=1&orderBy=storeId&sortOrder=asc', ['store_read']);
+        $this->assertCount(1, $secondPage['items']);
+        $this->assertNotEquals(
+            $firstPage['items'][0]['storeId'],
+            $secondPage['items'][0]['storeId']
+        );
     }
 
     public function testGetStore(): int
